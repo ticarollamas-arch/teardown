@@ -1,0 +1,177 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TEARDOWN CyberHuntLab</title>
+<style>body{font-family:system-ui;background:#12051f;color:#f3eaff;max-width:920px;margin:32px auto;padding:20px}h1{color:#c084fc}button,select,input{background:#2a1150;color:#fff;border:1px solid #7c3aed;border-radius:8px;padding:10px 14px}pre{white-space:pre-wrap;background:#1d0b33;border:1px solid #4c1d95;border-radius:12px;padding:16px;min-height:200px}</style>
+<h1>TEARDOWN CyberHuntLab</h1>
+<p>Autópsia de ferramenta gerada por IA: códigos G01–G22 com arquivo:linha, IG/SUR, matriz KEEP/REWRITE/DELETE/MERGE, demolição e prompt de reconstrução. Roda só no seu navegador, sem API, sem enviar o ZIP.</p>
+<input type="file" id="f" accept=".zip">
+<select id="m"><option>autopsia</option><option>cirurgico</option><option>salvage</option></select>
+<button onclick="go()">Analisar</button> <button onclick="dl()">Baixar .md</button> <button onclick="cp()">Copiar</button>
+<pre id="o">Escolhe o ZIP do projeto e clica Analisar.</pre>
+<script>
+const NAMES={G01:"Dado mockado",G02:"Resultado constante",G03:"Persistência falsa",G04:"Auth de fachada",G05:"Motor ausente",G06:"Casca de template",G07:"Progresso teatral",G08:"Erro engolido",G09:"Validação ausente",G10:"Sem dedup",G11:"Sem escopo",G12:"Severidade inventada",G13:"Sem evidência",G14:"Código morto",G15:"Config decorativa",G16:"Abstração vazia",G17:"Comentário-promessa",G18:"Dependência de peso morto",G19:"Sem teste ou teste falso",G20:"README inflado",G21:"Acessibilidade/estado quebrados",G22:"Segredo exposto"};
+const W={G05:20,G03:20,G14:20,G01:15,G02:15,G04:15,G13:15};
+const TEXT=/\.(py|js|ts|tsx|jsx|go|java|rb|php|rs|c|cpp|h|cs|html|css|md|txt|json|ya?ml|toml|sh|sql)$/i;
+async function unzip(buf){
+ const dv=new DataView(buf),u8=new Uint8Array(buf);let eocd=-1;
+ for(let i=buf.byteLength-22;i>=0;i--){if(dv.getUint32(i,true)===0x06054b50){eocd=i;break}}
+ if(eocd<0)throw Error("ZIP inválido");
+ const count=dv.getUint16(eocd+10,true);let off=dv.getUint32(eocd+16,true);const files={};
+ for(let n=0;n<count;n++){
+  if(dv.getUint32(off,true)!==0x02014b50)break;
+  const method=dv.getUint16(off+10,true),csize=dv.getUint32(off+20,true),
+   nlen=dv.getUint16(off+28,true),elen=dv.getUint16(off+30,true),clen=dv.getUint16(off+32,true),
+   lho=dv.getUint32(off+42,true);
+  const name=new TextDecoder().decode(u8.subarray(off+46,off+46+nlen));
+  off+=46+nlen+elen+clen;
+  if(name.endsWith("/")||name.includes("..")||/(^|\/)(node_modules|vendor|\.git|dist|build|\.next)\//.test(name))continue;
+  if(!TEXT.test(name)&&!/(Dockerfile|\.env\.example|requirements\.txt)$/.test(name)){files[name]=null;continue}
+  const lnlen=dv.getUint16(lho+26,true),lelen=dv.getUint16(lho+28,true),start=lho+30+lnlen+lelen;
+  const comp=u8.subarray(start,start+csize);let data;
+  if(method===0)data=comp;
+  else if(method===8){const ds=new DecompressionStream("deflate-raw");
+   data=new Uint8Array(await new Response(new Blob([comp]).stream().pipeThrough(ds)).arrayBuffer())}
+  else continue;
+  files[name]=new TextDecoder().decode(data.subarray(0,2*1024*1024));
+ }
+ const roots=new Set(Object.keys(files).filter(k=>k.includes("/")).map(k=>k.split("/")[0]));
+ if(roots.size===1&&Object.keys(files).every(k=>k.includes("/"))){const r=[...roots][0]+"/";
+  for(const k of Object.keys(files)){files[k.slice(r.length)]=files[k];delete files[k]}}
+ return files;
+}
+function analyze(files,mode){
+ const text={};for(const[k,v]of Object.entries(files))if(v!=null)text[k]=v;
+ if(!Object.keys(files).length)throw Error("ZIP vazio");
+ const all=Object.values(text).join("\n"),findings=[],seen=new Set();
+ const add=(c,f,l,e)=>{const k=c+f;if(!seen.has(k)){seen.add(k);findings.push({code:c,file:f,line:l,evidence:String(e).trim().slice(0,200)})}};
+ const hasDb=/prisma|sqlalchemy|sqlite|postgres|mysql|mongodb|CREATE TABLE|migration/i.test(all);
+ const hasTests=Object.keys(files).some(n=>/(^|\/)(tests?|__tests__)\/|_test\.|\.test\.|\.spec\./.test(n));
+ const hasScope=/scope|escopo|rate.?limit|robots|allowlist|authorized|autorizado/i.test(all);
+ const imported=new Set([...all.matchAll(/(?:from|import|require\()\s*['"]([^'"]+)['"]/g)].map(m=>m[1].split("/").pop()));
+ for(const m of all.matchAll(/^\s*(?:from|import)\s+([\w.]+)/gm))imported.add(m[1].split(".").pop());
+ let deps={};for(const[k,v]of Object.entries(text))if(k.endsWith("package.json")){try{const j=JSON.parse(v);deps={...deps,...j.dependencies,...j.devDependencies}}catch(e){}}
+ const envKeys=[];for(const[k,v]of Object.entries(text))if(k.includes(".env.example"))envKeys.push(...[...v.matchAll(/^([A-Z_][A-Z0-9_]*)=/gm)].map(m=>m[1]));
+ for(const[path,content]of Object.entries(text).sort()){
+  const lines=content.split("\n"),base=path.split("/").pop(),low=content.toLowerCase(),
+   isReadme=/^readme/i.test(base),isTest=/(^|\/)(tests?|__tests__)\/|_test\.|\.test\.|\.spec\./.test(path);
+  lines.forEach((ln,i)=>{const l=ln.toLowerCase(),n=i+1;
+   if(/\b(mock|fake|dummy|lorem|faker)\b|math\.random\(\)/.test(l)&&!isTest)add("G01",path,n,ln);
+   if(/(nextresponse\.json|res\.json|return jsonify|return\s*\{[^}]*findings\s*:\s*\[)/.test(l)&&/\[|score|findings|results/.test(l))add("G02",path,n,ln);
+   if(l.includes("localstorage")&&!hasDb)add("G03",path,n,ln);
+   if(/password\s*===?\s*['"]|senha\s*===?\s*['"]|jwt\.decode\(|verify\s*=\s*false/.test(l))add("G04",path,n,ln);
+   if(/settimeout|time\.sleep|sleep\(/.test(l)&&/scan|progress|loading|analy|escan/.test(low+path.toLowerCase()))add("G07",path,n,ln);
+   if(/catch\s*(\([^)]*\))?\s*\{\s*\}|except[^:]*:\s*pass\s*$/.test(l))add("G08",path,n,ln);
+   if(/\.map\(/.test(l)&&/\.(tsx|jsx)$/.test(path)&&!content.includes("key="))add("G10",path,n,ln);
+   if(/severity\s*[:=]\s*['"](critical|high|medium|low|cr[ií]tico|alto)['"]|severidade\s*[:=]\s*['"]/.test(l))add("G12",path,n,ln);
+   if(/\b(todo|fixme|coming soon|implementar depois|aqui faria)\b/.test(l))add("G17",path,n,ln);
+   if(/(api[_-]?key|secret|token|password)\s*[:=]\s*['"][A-Za-z0-9_-]{12,}['"]/.test(l)&&!/example|process\.env|os\.environ/.test(l))add("G22",path,n,ln);
+   if(/cors.*\*|allow_origins\s*=\s*\[['"]\*/.test(l))add("G22",path,n,ln);
+   if(/<img(?![^>]*alt=)/.test(l))add("G21",path,n,ln);
+   if(isReadme&&/\b(robusto|escal[aá]vel|poderoso|completo|inteligente|de ponta|enterprise|revolucion)/.test(l))add("G20",path,n,ln);
+   if(isTest&&/expect\(true\)\.to|assert true|assert 1 ?== ?1/.test(l))add("G19",path,n,ln);
+  });
+  if(/(scan|analy|detect|audit|escan)/i.test(base)&&!/re\.|regex|ast\.|parser|parse\(|semgrep|fetch\(|exec|subprocess|requests\./i.test(content)&&!isTest)add("G05",path,1,lines[0]||base);
+  if(/(scorecard|dashboard|metric)/i.test(base)&&/>\s*\d{1,3}\s*<|score\s*[:=]\s*\d+/i.test(content))add("G06",path,1,base);
+  if(/(export\s+)?(async\s+)?function\s+(POST|PUT)|@app\.(post|put)|router\.(post|put)/.test(content)&&!/zod|validate|schema|pydantic|max_length|content-length/i.test(content))add("G09",path,1,base);
+  if(/findings?\s*[:=]\s*\[/i.test(content)&&!/file|line|arquivo|linha|evidence|evid/i.test(content))add("G13",path,1,base);
+  if(/\/services?\//.test(path)&&/return\s+(await\s+)?\w+\.\w+\([^)]*\)\s*;?\s*$/m.test(content)&&lines.length<40)add("G16",path,1,lines[0]||base);
+  const stem=base.replace(/\.[^.]+$/,"");
+  if(!imported.has(stem)&&!["index","main","app","page","layout","server","route","__init__","conftest"].includes(stem)
+   &&!isReadme&&!isTest&&/\.(py|js|ts|tsx|jsx)$/.test(base)&&!/(^|\/)(app|pages|api|routes)\//.test(path))add("G14",path,1,lines[0]||base);
+  if(path.endsWith(".env.example"))for(const k of envKeys)if(!all.replace(k+"=","").includes(k))add("G15",path,1,k+"= (nunca lida)");
+ }
+ if(/fetch\(|axios\.|requests\.|http\.Get|urllib/.test(all)&&!hasScope)
+  for(const[p,c]of Object.entries(text).sort()){const m=c.match(/.*(fetch\(|axios\.|requests\.|http\.Get).*/);if(m){add("G11",p,c.slice(0,m.index).split("\n").length,m[0]);break}}
+ for(const d of Object.keys(deps))if(["lodash","moment","axios","underscore","jquery"].includes(d)&&(all.split(d).length-1)<=2)
+  for(const p of Object.keys(text))if(p.endsWith("package.json"))add("G18",p,1,`"${d}": "${deps[d]}" (uso trivial/ausente)`);
+ if(!hasTests)findings.push({code:"G19",file:"(projeto)",line:1,evidence:"nenhum arquivo de teste encontrado no ZIP"});
+ findings.sort((a,b)=>a.file.localeCompare(b.file)||a.line-b.line);
+ const byFile={};for(const f of findings)(byFile[f.file]??=[]).push(f);
+ const matrix=[...new Set([...Object.keys(text),...findings.map(f=>f.file)])].sort().map(path=>{
+  const codes=[...new Set((byFile[path]||[]).map(f=>f.code))].sort();
+  const ig=Math.min(100,codes.reduce((s,c)=>s+(W[c]||5),0));
+  let dec,why,sub;
+  if(codes.some(c=>["G05","G01","G02","G03","G04"].includes(c))){dec="REWRITE";why="motor/dado/auth falso";sub="motor real testável"}
+  else if(codes.includes("G14")||(codes.includes("G06")&&ig>=50)){dec="DELETE";why="morto ou casca sem uso";sub="—"}
+  else if(!ig){dec="KEEP";why="sem código G detectado";sub="—"}
+  else if(ig>=50){dec="REWRITE";why="generidade alta";sub="reescrever módulo"}
+  else{dec="KEEP";why="aproveitável, ligar ao motor";sub="ligar ao motor real"}
+  return{path,codes,ig,dec,why,sub,lines:text[path]?text[path].split("\n").length:0}});
+ const stems={};for(const p of Object.keys(text))(stems[p.split("/").pop().replace(/\.[^.]+$/,"")]??=[]).push(p);
+ for(const[stem,ps]of Object.entries(stems))if(ps.length>1&&!["index","page","route","__init__","utils"].includes(stem))
+  for(const r of matrix)if(ps.slice(1).includes(r.path)&&r.dec==="KEEP"){r.dec="MERGE";r.why="mesma função de "+ps[0];r.sub=ps[0]}
+ const distinct=[...new Set(findings.map(f=>f.code))].sort();
+ const sur=Math.max(0,Math.round(100-0.75*distinct.reduce((s,c)=>s+(W[c]||5),0)-Math.max(0,findings.length-distinct.length)));
+ const verdict=sur<=25?"casca — reconstruir do zero, aproveitar CSS/tipos":sur<=50?"esqueleto com órgãos — reconstruir o motor, manter UI":sur<=75?"ferramenta imatura — reescrever módulos de IG alto":"ferramenta real — só cirurgia";
+ const keep=matrix.filter(r=>r.dec==="KEEP"),deletes=matrix.filter(r=>r.dec==="DELETE").map(r=>r.path);
+ const readme=Object.entries(text).filter(([k])=>/^readme/i.test(k.split("/").pop())).map(([,v])=>v).join("\n");
+ const promises=[];
+ for(const ln of readme.split("\n")){const s=ln.replace(/^[\s\-*#]+/,"").trim();
+  if(s.length<12||s.length>160||!/detect|analis|escane|export|relat|monitor|integra|autent|banco|tempo real|scan|report|auth/i.test(s))continue;
+  const key=s.toLowerCase().match(/[a-zà-ú]{5,}/g)||[],hits=key.filter(k=>all.toLowerCase().includes(k.slice(0,5))).length;
+  promises.push({s,status:key.length&&hits>=Math.max(2,key.length/2)?"CONFIRMADO":hits?"PARCIAL":"FALSO"});
+  if(promises.length>=15)break}
+ const totalLines=Object.values(text).reduce((s,v)=>s+v.split("\n").length,0);
+ const diag=[`Veredito: ${verdict}. SUR ${sur}/100.`,"","ARTEFATO 1 — DIAGNÓSTICO","",
+  `Inventário: ${Object.keys(files).length} arquivos (${Object.keys(text).length} texto), ${totalLines} linhas, dependências ${Object.keys(deps).join(", ")||"nenhuma detectada"}, testes: ${hasTests?"sim":"não"}, banco real: ${hasDb?"sim":"não detectado"}.`,"",
+  "Achados:",...(findings.length?findings.map(f=>`- ${f.code} ${NAMES[f.code]} ${f.file}:${f.line} — ${f.evidence}`):["- nenhum código G detectado"]),"",
+  "Matriz de decisão:","| Caminho | Códigos | IG | Decisão | Motivo | Substitui por |","|---|---|---|---|---|---|",
+  ...matrix.map(r=>`| ${r.path} | ${r.codes.join(",")||"—"} | ${r.ig} | ${r.dec} | ${r.why} | ${r.sub} |`),"",
+  "Promessa vs realidade:",...(promises.length?promises.map(p=>`- ${p.status}: ${p.s}`):["- nenhuma promessa de README detectada"]),"",
+  "Plano de demolição:",
+  `1. Cortar: rm -rf ${deletes.join(" ")||"(nada marcado DELETE)"} ; remover dependências sem uso. Saída: build sem os arquivos.`,
+  "2. Estabilizar: build limpo, tipos sem any, .env fora do Git. Saída: build passa.",
+  "3. Motor: núcleo real, assinatura fixa, teste. Saída: teste falha sem motor.",
+  "4. Ligar: UI consome o motor, sem mock. Saída: dado real na tela.",
+  "5. Provar: entrada real ponta a ponta, teste falha antes/passa depois."].join("\n");
+ const recon=`ARTEFATO 2 — PROMPT DE RECONSTRUÇÃO
+
+# CONTEXTO
+Estado real: SUR ${sur}/100 (${verdict}). Núcleo recuperável: ${keep.map(r=>r.path).slice(0,20).join(", ")||"nenhum"} (${keep.reduce((s,r)=>s+r.lines,0)} linhas KEEP).
+
+# O QUE ESTA FERRAMENTA FAZ
+Entrada real autorizada → motor real → achado ancorado arquivo:linha com confidence, ou backlog sem repro.
+
+# MOTOR A CONSTRUIR
+Função testável, assinatura fixa, entrada até 50 MB, timeout por estágio, sem mock, sem sleep teatral.
+
+# CONTRATO DE DADOS
+Schema validado; saída com arquivo, linha, trecho, CWE, CVSS calculado, confidence 0-100, chave de dedup.
+
+# ORDEM DE EXECUÇÃO
+Fase 1 cortar DELETE; 2 estabilizar; 3 motor; 4 ligar UI; 5 provar em entrada real.
+
+# REGRAS DE EVIDÊNCIA
+Âncora obrigatória, confidence com motivo, backlog sem repro, zero invenção.
+
+# ENVELOPE LEGAL
+Escopo autorizado, rate limit, safe harbor privado, ToS, retenção, segredos em variável de ambiente.
+
+# PROIBIÇÕES DE REGRESSÃO
+${distinct.length?distinct.map(c=>`- ${c} ${NAMES[c]}: não pode voltar.`).join("\n"):"- nenhum código G detectado; manter gates."}
+
+# ACEITE
+Given entrada real de 10 MB, when analisar, then resultado do motor sem mock.
+Given entrada malformada, when analisar, then erro tipado.
+Given achado sem âncora, when exibir, then backlog.
+Given segredo no código, when auditar, then bloqueia.
+Given mesma entrada 2x, when analisar, then mesmo resultado.
+Given sem rede, when analisar local, then degrada com aviso.
+Given motor removido, when rodar testes, then falha.
+Given build limpo, when instalar, then sobe com 1 comando.
+
+# NÃO-OBJETIVOS
+UI decorativa, dashboard genérico, promessa sem motor.
+
+CONTRATO: sem array fixo; banco real; rota real; validação; catch com log; âncora+confidence; dedup; CVSS calculado; env usada; sem comentário-promessa; dependência com uso; teste que falha sem código; build limpo; entrada real antes da UI.
+
+Próxima ação: executar a Fase 1 do plano de demolição.`;
+ return mode==="cirurgico"?diag:mode==="salvage"?recon:diag+"\n\n"+recon;
+}
+let last="";
+async function go(){const file=document.getElementById("f").files[0];if(!file)return alert("Escolhe o ZIP");
+ if(file.size>50*1024*1024)return alert("ZIP acima de 50 MB");
+ try{last=analyze(await unzip(await file.arrayBuffer()),document.getElementById("m").value);
+ document.getElementById("o").textContent=last}catch(e){document.getElementById("o").textContent="Erro: "+e.message}}
+function dl(){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([last],{type:"text/markdown"}));a.download="teardown.md";a.click()}
+function cp(){navigator.clipboard.writeText(last)}
+</script></html>

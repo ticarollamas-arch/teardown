@@ -1,0 +1,17 @@
+TEARDOWN CyberHuntLab — deploy (estático, sem API, sem senha, sem banco)
+Tudo roda no navegador de quem abre; o ZIP analisado não sai da máquina.
+
+RAILWAY (o que a Ana escolheu):
+1. Suba esta pasta num repositório GitHub seu (ex.: teardown).
+2. Railway > New Project > Website > From GitHub > escolha o repositório.
+3. Se pedir Root Directory / pasta raiz, coloque: teardown
+4. Deploy. O Railway gera a URL pública. Sem plano pago para testar no Trial.
+
+cPanel (alternativa):
+1. cPanel > Gerenciador de Arquivos > public_html > Upload deste ZIP > Extract.
+2. Confira: public_html/teardown/index.html (não pasta dupla).
+3. Abra https://SEU-DOMINIO/teardown/
+Nunca extraia por cima do index.html principal do site.
+
+Limites: ZIP até 50 MB; detectores heurísticos com evidência arquivo:linha
+para conferir; não executa o projeto analisado.
