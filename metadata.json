@@ -1,0 +1,6 @@
+{
+  "name": "Teardown & Forge — Security Tool Autopsy and Spec Workbench",
+  "description": "Forensic ZIP autopsy engine (TEARDOWN) and anti-generic security tool specification generator (FORGE).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
