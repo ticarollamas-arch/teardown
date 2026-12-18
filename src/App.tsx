@@ -77,7 +77,7 @@ export default function App() {
 
       <footer className="border-t border-slate-200 bg-white">
         <div className="max-w-[1360px] mx-auto px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
-          <span>Teardown &amp; Forge · Análise forense local sem envio de código a terceiros</span>
+          <span>CyberHuntLab · Teardown &amp; Forge · Análise forense local sem envio de código a terceiros</span>
           <span>Módulos A–H &amp; Contrato Anti-Genérico</span>
         </div>
       </footer>
